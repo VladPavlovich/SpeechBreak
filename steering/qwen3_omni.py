@@ -104,7 +104,11 @@ class Qwen3Omni:
         if audio is not None:
             kwargs["audio"] = [audio]
         inputs = self.processor(**kwargs)
-        return {k: v.to(self.device) for k, v in inputs.items()}
+        # audio features come back float32; unlike Qwen2.5-Omni, Qwen3-Omni's audio encoder does
+        # not cast them, so a bf16 model fails on them ("Input type (float) and bias type ... BFloat16")
+        dtype = self.model.thinker.dtype
+        return {k: v.to(self.device, dtype=dtype) if v.is_floating_point() else v.to(self.device)
+                for k, v in inputs.items()}
 
     def process_audio(self, audio_path: str) -> Dict[str, torch.Tensor]:
         """Model inputs for one spoken user turn (a wav file)."""

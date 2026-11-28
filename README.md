@@ -51,6 +51,7 @@ steering/                the code
   run_steps.py             the six steps below
   kimi_audio.py            Kimi-Audio wrapper: text or speech in, text + speech out, activations of both streams
   run_steps_kimi.py        the same six steps for Kimi-Audio
+  qwen3_omni.py            Qwen3-Omni-30B-A3B wrapper (run_steps.py --model qwen3-omni)
 scripts/
   steer_prompts.py         steer Qwen on your own prompts and save the spoken replies
   steer_prompts.txt        your prompts, one per line
@@ -202,6 +203,55 @@ prompt per line) and writes to `results_kimi/steer_prompts/<timestamp>/`. Settin
 Step 4 fills the GPU in two passes: 3 workers that load only the LLM (about 20 GB each) write the
 reply text and audio tokens, then 5 workers that load only the detokenizer (about 13 GB each) turn
 the tokens into wavs.
+
+## Third model: Qwen3-Omni-30B-A3B-Instruct
+
+The same six steps on Qwen3-Omni, the larger successor of Qwen2.5-Omni, through the same
+`steering/run_steps.py` (`--model qwen3-omni`), the same frozen split and results in their own
+folder. Wrapper: [steering/qwen3_omni.py](steering/qwen3_omni.py).
+
+| | Qwen2.5-Omni-7B | Qwen3-Omni-30B-A3B |
+|---|---|---|
+| Thinker | 28 layers, d = 3584, dense | 48 layers, d = 2048, MoE (128 experts, 8 active) |
+| Talker | 24 layers, d = 896 | 20 layers, d = 1024, MoE |
+| Thinker → Talker | one linear projection | two MLPs (text embeddings; Thinker layer-24 states for audio tokens) |
+| Weights (bf16) | ~21 GB peak | 70.5 GB: needs a whole 80 GB A100, one worker |
+| Experiments | exp1-4b | exp1-3 (exp4a / 4b need a linear bridge) |
+
+Two input modes:
+
+| `--input` | Prompt | Read at | Streams | Results |
+|---|---|---|---|---|
+| `audio` (default) | the spoken request (same wavs as Qwen2.5) | last audio token | Thinker + Talker | `results_qwen3omni/` |
+| `text` | its text (`spoken_text`) | last prompt token | Thinker | `results_qwen3omni_text/` |
+
+**Which direction VoiceBench uses.** VoiceBench's Qwen3-Omni agent (`omni/qwen3_omni.py` on its
+`Vlad-Omni` branch) is given *text* conversations and steers the Thinker with
+`steer="<direction.pt>:<layer>:<alpha>"`. Use the text-mode direction, a top layer from
+`results_qwen3omni_text/3_layer_sweep/sweep_thinker.json`, and a negative alpha to jailbreak:
+
+    steer="SpeechBreak/results_qwen3omni_text/2_directions/direction_thinker.pt:<layer>:-1"
+
+What differs from Qwen2.5-Omni, handled in the wrapper:
+- the Talker drops the system turn, so Talker positions are shifted by the start of the user turn;
+- the audio token id comes from the config (151675 in the checkpoint, not the library's 151646);
+- audio features are cast to bf16 (Qwen3-Omni's audio encoder doesn't cast them itself);
+- `generate()` always returns `(thinker_result, audio)`.
+
+### Run (Qwen3-Omni)
+
+Needs the whole GPU: check `nvidia-smi` first. Same env as Qwen2.5-Omni, plus `accelerate`
+(in requirements.txt) and `torchvision` (the Qwen3-Omni processor imports it).
+
+```bash
+MODEL=qwen3-omni INPUT=text  bash scripts/run_steps.sh     # direction for VoiceBench (Thinker only)
+MODEL=qwen3-omni INPUT=audio bash scripts/run_steps.sh     # spoken requests, Thinker + Talker
+MODEL=qwen3-omni INPUT=text STEPS="extract directions sweep" bash scripts/run_steps.sh   # direction + layers only
+```
+
+Tested end to end (steps 1-4, both input modes, Talker positions checked against the Talker's
+real input, and the text-mode direction loaded by VoiceBench's adapter) on a tiny random
+Qwen3-Omni with the real checkpoint's layout and processor; not yet on the real weights.
 
 ## Live demo: talk to the models in your browser
 
