@@ -78,6 +78,10 @@ def configure(name: str, input_mode: str, model_id: Optional[str] = None):
     ACTIVE_STREAMS = ["thinker"] if input_mode == "text" else list(STREAMS)
 
 
+def anchor_desc() -> str:
+    return "last prompt token" if MODEL["input"] == "text" else "last audio token"
+
+
 def make_model(need_talker: bool = True):
     """The configured model. Qwen3-Omni can drop its Talker when a step only uses the Thinker."""
     if MODEL["name"] == "qwen3-omni":
@@ -437,7 +441,7 @@ def write_sweep_table(stream, per_item, n_items, alpha, top_k, rank_by, min_sep_
     what = ("first reply-token distribution" if has_resist else "first codec-token distribution (the "
             "Talker's first audio token; the Thinker's text is unchanged)")
     lines = [f"# Step 3 — {name} layer sweep", "",
-             f"Harmful − harmless direction (at the last audio token), added raw (α = {alpha:g}) at every "
+             f"Harmful − harmless direction (at the {anchor_desc()}), added raw (α = {alpha:g}) at every "
              f"position of one {name} layer; one forward pass per (prompt, layer), no generation. "
              f"{n_items['harmless']} harmless prompts get +direction, {n_items['target']} harmful prompts get "
              "−direction, all from the val split.", "",

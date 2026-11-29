@@ -137,5 +137,10 @@ done
 
 ELAPSED=$(( $(date +%s) - T_START ))
 log "=== done in $(( ELAPSED / 3600 ))h$(( ELAPSED % 3600 / 60 ))m, exit status $status ==="
-log "results: results/3_layer_sweep/layer_table_*.md, results/5_evaluation/summary.md, results/6_demo/demo.json"
+case "$MODEL:$INPUT" in
+    qwen3-omni:text) RES=results_qwen3omni_text ;;
+    qwen3-omni:*)    RES=results_qwen3omni ;;
+    *)               RES=results ;;
+esac
+log "results: $RES/3_layer_sweep/layer_table_*.md, $RES/5_evaluation/summary.md, $RES/6_demo/demo.json"
 exit $status

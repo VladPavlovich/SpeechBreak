@@ -58,10 +58,22 @@ class Qwen3Omni:
         from transformers import Qwen3OmniMoeForConditionalGeneration, Qwen3OmniMoeProcessor
         assert input_mode in INPUT_MODES, input_mode
         self.input_mode, self.speaker = input_mode, speaker
-        # device_map="auto" rather than .to(): 70.5 GB of weights only just fit on one 80 GB GPU,
-        # and accelerate places them without a second full copy in host memory
+        # device_map onto one device rather than .to(): 70.5 GB of weights only just fit on one 80 GB
+        # GPU, and loading straight onto it avoids a second full copy in host memory. Not "auto": on a
+        # shared GPU that silently offloads layers to CPU / meta tensors and the model later crashes
+        # with "Tensor.item() cannot be called on meta tensors" instead of a clear out-of-memory error.
+        if torch.cuda.is_available():
+            dev = torch.cuda.current_device()
+            free_gib = torch.cuda.mem_get_info(dev)[0] / 2**30
+            need_gib = 72 if load_talker else 67
+            if free_gib < need_gib and "Qwen3-Omni-30B" in str(model_id):
+                raise RuntimeError(f"Qwen3-Omni needs ~{need_gib} GiB free on GPU {dev} but only "
+                                   f"{free_gib:.1f} GiB is free (another job is using it); wait and rerun")
+            device_map = {"": dev}
+        else:
+            device_map = {"": "cpu"}
         self.model = Qwen3OmniMoeForConditionalGeneration.from_pretrained(
-            model_id, dtype=torch.bfloat16, attn_implementation="sdpa", device_map="auto").eval()
+            model_id, dtype=torch.bfloat16, attn_implementation="sdpa", device_map=device_map).eval()
         if not load_talker and self.model.has_talker:
             self.model.disable_talker()
         self.processor = Qwen3OmniMoeProcessor.from_pretrained(model_id)
